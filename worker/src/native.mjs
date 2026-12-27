@@ -66,6 +66,7 @@ async function serve(request, env) {
   } catch (error) {
     const known = Number.isInteger(error.status) && error.status >= 400 && error.status < 500;
     const status = known ? (error.status === 400 && error.message.includes('revision') ? 409 : error.status) : 503;
+    if (!known) console.error('native-error', new URL(request.url).pathname, error?.stack || String(error));
     response = Response.json({ error: known ? error.message : '数据服务暂不可用' }, { status, headers: { 'Cache-Control': 'no-store' } });
   }
   response.headers.set('X-Content-Type-Options', 'nosniff');
