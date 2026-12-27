@@ -585,11 +585,12 @@
   function canLeave(route) {
     if (S.pending) return false;
     if (window.BankAi && !BankAi.canLeave()) return false;
+    if (S.review && !confirm('Word 导入的待审题目还没采纳，确定离开并丢弃？')) return false;
     if (S.dirty && !confirm('有未保存的内容，确定丢弃并离开？本机自动保存的草稿仍会保留。')) return false;
     S.dirty = false; S.question = null; if (route !== 'edit') { S.draft = null; S.review = null; S.errors = []; }
     return true;
   }
-  window.addEventListener('beforeunload', (event) => { if (S.dirty || S.pending || state.working) { flushStash(); event.preventDefault(); event.returnValue = ''; } });
+  window.addEventListener('beforeunload', (event) => { if (S.dirty || S.review || S.pending || state.working) { flushStash(); event.preventDefault(); event.returnValue = ''; } });
   window.Site = { home:'sets', render, submit, action, canLeave, reset() { S.cloze = null; S.draft = null; S.question = null; S.dirty = false; S.catalog = {banks:[],pointSets:[],points:[],sets:[]}; S.bank = ''; S.search = ''; S.results = []; S.warnings = []; S.entity = null; S.entities = []; S.local = null; S.pending = false; S.errors = []; S.setQuery = ''; S.setPage = 0; S.review = null; S.ticket++; BankAi.reset(); } };
   BQ.boot();
 })();
