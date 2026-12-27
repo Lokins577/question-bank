@@ -33,7 +33,16 @@ jobs:
         run: npm install --no-save --no-audit --no-fund wrangler@4
 
       - name: Verify Cloudflare credentials
-        run: npx wrangler whoami
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "缺少仓库 Secret：CLOUDFLARE_API_TOKEN" >&2
+            exit 1
+          fi
+          if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "缺少仓库 Secret：CLOUDFLARE_ACCOUNT_ID" >&2
+            exit 1
+          fi
+          npx wrangler whoami
 
       - name: Apply D1 migrations
         working-directory: worker
