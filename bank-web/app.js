@@ -2,7 +2,8 @@
   'use strict';
   const { $, esc, state, api, option, field: baseField, area, select, badge, empty, table, stats, image, message, navigate, date } = BQ;
   const field = (label, name, value, attrs = '') => baseField(label, name, value, name === 'score' ? attrs.replace('min="0"', 'min="1"') : attrs);
-  const S = { catalog: { banks: [], pointSets: [], points: [], sets: [], drafts: [] }, draft: null, index: -1, dirty: false, persisted: false, question: null, bank: '', search: '', results: [], warnings: [], entity: null, entities: [], local: null, stashTimer: 0, pending: false, ticket: 0 };
+  const S = { catalog: { banks: [], pointSets: [], points: [], sets: [], drafts: [] }, draft: null, index: -1, dirty: false, persisted: false, question: null, bank: '', search: '', results: [], warnings: [], entity: null, entities: [], local: null, stashTimer: 0, pending: false, ticket: 0, errors: [], setQuery: '', setPage: 0, review: null };
+  const PAGE_SIZE = 20;
   const button = (action, text, attrs = '') => `<button type="button" data-action="${action}" ${attrs}>${text}</button>`;
   const clone = (value) => JSON.parse(JSON.stringify(value));
   const id = (prefix) => `${prefix}-${crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2,8)}`;
@@ -14,6 +15,37 @@
   const libOptions = (bankId, selected) => option('', '请选择题集库', selected) + libraries().filter((l) => l.bankId === bankId).map((l) => option(l.id,l.name,selected)).join('');
   const nextNumber = () => Math.max(0, ...S.draft.questions.map((q) => Number(q.number) || 0)) + 1;
   const drafts = () => S.catalog.drafts || [];
+  const setSearchForm = () => `<form id="setSearch" class="toolbar">${field('搜索题集', 'q', S.setQuery, 'type="search" maxlength="120" placeholder="标题、ID、周标识或题集库"')}<button>搜索</button>${S.setQuery ? button('clear-search', '清除搜索') : ''}</form>`;
+  const pager = (total, pages) => total ? `<div class="toolbar"><span class="muted">共 ${total} 个题集${pages > 1 ? ` · 第 ${S.setPage + 1} / ${pages} 页` : ''}</span>${pages > 1 ? button('set-page', '上一页', `data-page="${S.setPage - 1}" ${S.setPage ? '' : 'disabled'}`) + button('set-page', '下一页', `data-page="${S.setPage + 1}" ${S.setPage >= pages - 1 ? 'disabled' : ''}`) : ''}</div>` : '';
+  function errorPanel() {
+    if (!S.errors.length) return '';
+    return `<div class="notice error-notice" id="setIssues"><strong>还有 ${S.errors.length} 处需要处理，点击可跳转</strong><ul class="warning-list">${S.errors.map((e) => `<li><button type="button" class="link" data-action="jump-error" data-index="${e.index ?? -1}" data-field="${esc(e.field || '')}">${esc(e.text)}</button></li>`).join('')}</ul></div>`;
+  }
+  function refNotice(q, inSet = true) {
+    const count = Number(q.setCount) || 0, draftCount = Number(q.draftCount) || 0;
+    if (!count && !draftCount) return '<div class="notice">该题尚未被任何题集引用；保存后会进入单题库，供之后复用。</div>';
+    if (count <= 1 && draftCount <= 1) return inSet ? `<div class="notice">该题只被当前题集使用（已发布题集 ${count} 个 / 草稿 ${draftCount} 个）；保存时会更新题库中的这一题。</div>` : `<div class="notice">该题被 ${count} 个已发布题集、${draftCount} 个草稿引用；保存会更新它们之后加载到的内容。</div>`;
+    const copy = button('clone-question', inSet ? '复制为新题并替换本卷' : '复制为新题');
+    return `<div class="notice error-notice"><strong>共享题提醒</strong>：该题被 ${count} 个已发布题集、${draftCount} 个草稿引用。保存${inSet ? '或发布本题集' : ''}会全局更新这一题，其他题集之后加载到的也是新内容（历史练习记录不变）。${inSet ? '只想改本卷时，请先 ' : '想保留原题时，请先 '}${copy}。</div>`;
+  }
+  function docxReview() {
+    const review = S.review;
+    if (!review) return '';
+    const picked = review.questions.filter((q, i) => review.picked[i]).length;
+    const rows = review.questions.map((q, i) => {
+      const issues = validateQuestion(q, false);
+      return [`<label class="ai-pick"><input type="checkbox" data-docx-pick="${i}"${review.picked[i] ? ' checked' : ''}><span>${i + 1}</span></label>`, `<span>${esc((q.stem || '（未识别题干）').slice(0, 80))}</span>`, esc(q.answer || '—'), issues.length ? `<span class="error">${esc(issues.join('；'))}</span>` : badge('格式正常')];
+    });
+    return `<section class="card" id="docxReview"><h2>Word 导入待审 · ${esc(review.fileName)}</h2><p class="muted">共解析 ${review.questions.length} 题，已勾选 <span id="docxCount">${picked}</span> 题；采纳后仍需保存草稿或发布才生效。</p>${review.warnings.length ? `<div class="notice"><strong>解析提示</strong><ul class="warning-list">${review.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}${table(['采纳 / 序号', '题干', '答案', '校验'], rows)}<div class="actions">${button('docx-adopt', '采纳勾选题目', 'class="primary"')}${button('docx-cancel', '放弃本次导入', 'class="danger"')}</div></section>`;
+  }
+  function saveFile(name, data) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name.replace(/[\\/:*?"<>|]/g, '_');
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+  }
   const localKey = (setId) => 'bq_bank_draft_' + setId;
   function localDraft(setId) {
     try { const raw = localStorage.getItem(localKey(setId)); return raw ? JSON.parse(raw) : null; } catch { return null; }
@@ -42,15 +74,20 @@
   function listSets() {
     const rows = (S.catalog.sets || []).map((s) => ({ ...s, draft: drafts().find((d) => d.id === s.id) }));
     for (const draft of drafts()) if (!rows.some((row) => row.id === draft.id)) rows.push({ ...draft, draft, draftOnly: true });
-    $('content').innerHTML = `${header('CONTENT STUDIO', '题集工作台', '草稿只保存在题库端，发布后才影响学生端；题目按稳定 ID 复用。', button('new-set','新建题集','class="primary"') + button('refresh','刷新目录'))}${stats([['题库',banks().length],['题集库',libraries().length],['已发布题集',(S.catalog.sets || []).filter((s) => s.published).length],['服务器草稿',drafts().length]])}${table(['题集','所属题集库','题数 / 卷面分','状态','操作'], rows.map((s) => {
+    const query = S.setQuery.trim().toLowerCase();
+    const filtered = query ? rows.filter((s) => [s.title, s.id, s.weekKey, libraries().find((l) => l.id === s.libraryId)?.name].some((v) => String(v || '').toLowerCase().includes(query))) : rows;
+    const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    S.setPage = Math.max(0, Math.min(S.setPage, pages - 1));
+    const pageRows = filtered.slice(S.setPage * PAGE_SIZE, S.setPage * PAGE_SIZE + PAGE_SIZE);
+    $('content').innerHTML = `${header('CONTENT STUDIO', '题集工作台', '草稿只保存在题库端，发布后才影响学生端；题目按稳定 ID 复用。', button('new-set','新建题集','class="primary"') + button('export-library','导出全库备份') + button('refresh','刷新目录'))}${setSearchForm()}${stats([['题库',banks().length],['题集库',libraries().length],['已发布题集',(S.catalog.sets || []).filter((s) => s.published).length],['服务器草稿',drafts().length]])}${table(['题集','所属题集库','题数 / 卷面分','状态','操作'], pageRows.map((s) => {
       const flags = [badge(s.published ? '已发布' : '未发布')];
       if (s.draft) flags.push(badge(`${s.draftOnly ? '仅草稿' : '有草稿'} · ${date(s.draft.updatedAt)}`));
       if (localDraft(s.id)) flags.push(badge('本机未上传'));
-      const actions = [button('open-set', s.draft ? '继续编辑草稿' : '编辑题集', `data-id="${esc(s.id)}"`)];
+      const actions = [button('open-set', s.draft ? '继续编辑草稿' : '编辑题集', `data-id="${esc(s.id)}"`), button('duplicate-set','复制',`data-id="${esc(s.id)}"`), button('export-set','导出',`data-id="${esc(s.id)}"`)];
       if (s.published) actions.push(button('unpublish','下架',`data-id="${esc(s.id)}" class="danger"`));
       if (s.draftOnly) actions.push(button('delete-draft','丢弃草稿',`data-id="${esc(s.id)}" class="danger"`));
       return [esc(s.title), esc(libraries().find((l) => l.id === s.libraryId)?.name || s.libraryId), `${esc(s.questionCount ?? '—')} / ${esc(s.totalScore ?? '—')}`, flags.join(' '), actions.join(' ')];
-    }))}<div class="notice">“保存草稿”只写题库端，学生端看不到；“发布到学生端”才会更新线上题集。修改同 ID 的题目会影响未来复用它的题集内容，历史练习快照由服务端保证不变。</div>`;
+    }))}${pager(filtered.length, pages)}<div class="notice">“保存草稿”只写题库端，学生端看不到；“发布到学生端”才会更新线上题集。修改同 ID 的题目会影响未来复用它的题集内容，历史练习快照由服务端保证不变。</div>`;
   }
   function captureMeta() {
     const form = $('setMeta');
@@ -79,51 +116,68 @@
     const d = S.draft;
     if (!d) return listSets();
     const q = d.questions[S.index];
-    $('content').innerHTML = `${header('SET EDITOR', '可视化题集编辑', '先编辑并保存草稿，确认后再发布到学生端。', button('save-draft','保存草稿','class="primary"') + button('publish-set','发布到学生端') + button('back-sets','返回题集列表'))}<div class="notice"><span id="dirtyFlag">${S.dirty ? '有未保存的更改' : '已同步到服务器'}</span> · 线上状态：${d.published ? '已发布' : '未发布'} · 修订号 ${esc(d.revision || '新建')}<br>草稿只写题库端，不改变学生端正在使用的版本；发布会用当前内容整体覆盖线上题集。</div>${S.local ? `<div class="notice"><strong>发现本机自动保存的草稿</strong>（${esc(date(S.local.savedAt))}，${esc(S.local.draft?.questions?.length ?? 0)} 题）。<div class="actions">${button('restore-local','恢复本机草稿')}${button('discard-local','丢弃本机草稿','class="danger"')}</div></div>` : ''}<section class="card"><h2>题集信息</h2><form id="setMeta"><div class="question-fields">${field('题集 ID','id',d.id,`required pattern="[A-Za-z0-9_-]+" maxlength="120" ${S.persisted ? 'readonly' : ''}`)}${field('周标识 weekKey','weekKey',d.weekKey,'required maxlength="120"')}${field('标题','title',d.title,'required maxlength="200"')}${select('所属题库','bankId',bankOptions(d.bankId))}${select('所属题集库','libraryId',libOptions(d.bankId,d.libraryId))}${field('参考时长（秒）','durationSec',d.durationSec,'type="number" min="0" step="1" required')}</div>${area('副标题','subtitle',d.subtitle,'maxlength="2000"')}</form><p class="muted">共 ${d.questions.length} 题 · 卷面总分 ${d.questions.reduce((sum,v) => sum + (Number(v.score) || 0),0)} 分 · 关卡由题目关联自动汇总。</p><div class="toolbar"><label class="field"><span>Word 导入（仅 .docx，最大 ${Math.round((BQ_CONFIG.maxDocxBytes || 8388608)/1048576)} MiB）</span><input id="docxFile" type="file" accept=".docx"></label>${button('import-docx','追加 Word 题目')}${button('add-question','新增空白题')}${button('open-reuse','从单题库复用')}</div><div id="importWarnings">${S.warnings.length ? `<div class="notice"><strong>导入提示：请逐题核对</strong><ul class="warning-list">${S.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}</div><div id="reusePanel"></div></section><div class="editor-layout"><aside class="card"><h3>题目列表</h3><div class="list">${d.questions.map((v,i) => button('select-question',`${esc(v.number)}. ${esc((v.stem || '未填写题干').slice(0,30))}`,`data-index="${i}" class="${i === S.index ? 'active' : ''}"`)).join('') || empty('还没有题目')}</div></aside><section class="card">${q ? `<div class="page-head"><h2>第 ${esc(q.number)} 题</h2><div class="actions">${button('move-up','上移',S.index === 0 ? 'disabled' : '')}${button('move-down','下移',S.index === d.questions.length - 1 ? 'disabled' : '')}${button('remove-question','移出题集','class="danger"')}</div></div>${questionForm(q)}` : empty('新建、复用或导入题目后，在这里完成可视化编辑。')}</section></div>`;
+    $('content').innerHTML = `${header('SET EDITOR', '可视化题集编辑', '先编辑并保存草稿，确认后再发布到学生端。', button('save-draft','保存草稿','class="primary"') + button('publish-set','发布到学生端') + button('validate-set','检查') + button('back-sets','返回题集列表'))}${errorPanel()}<div class="notice"><span id="dirtyFlag">${S.dirty ? '有未保存的更改' : '已同步到服务器'}</span> · 线上状态：${d.published ? '已发布' : '未发布'} · 修订号 ${esc(d.revision || '新建')}<br>草稿只写题库端，不改变学生端正在使用的版本；发布会用当前内容整体覆盖线上题集。</div>${S.local ? `<div class="notice"><strong>发现本机自动保存的草稿</strong>（${esc(date(S.local.savedAt))}，${esc(S.local.draft?.questions?.length ?? 0)} 题）。<div class="actions">${button('restore-local','恢复本机草稿')}${button('discard-local','丢弃本机草稿','class="danger"')}</div></div>` : ''}<section class="card"><h2>题集信息</h2><form id="setMeta"><div class="question-fields">${field('题集 ID','id',d.id,`required pattern="[A-Za-z0-9_-]+" maxlength="120" ${S.persisted ? 'readonly' : ''}`)}${field('周标识 weekKey','weekKey',d.weekKey,'required maxlength="120"')}${field('标题','title',d.title,'required maxlength="200"')}${select('所属题库','bankId',bankOptions(d.bankId))}${select('所属题集库','libraryId',libOptions(d.bankId,d.libraryId))}${field('参考时长（秒）','durationSec',d.durationSec,'type="number" min="0" step="1" required')}</div>${area('副标题','subtitle',d.subtitle,'maxlength="2000"')}</form><p class="muted">共 ${d.questions.length} 题 · 卷面总分 ${d.questions.reduce((sum,v) => sum + (Number(v.score) || 0),0)} 分 · 关卡由题目关联自动汇总。</p><div class="toolbar"><label class="field"><span>Word 导入（仅 .docx，最大 ${Math.round((BQ_CONFIG.maxDocxBytes || 8388608)/1048576)} MiB）</span><input id="docxFile" type="file" accept=".docx"></label>${button('import-docx','解析 Word 并预览')}${button('add-question','新增空白题')}${button('open-reuse','从单题库复用')}</div><div id="importWarnings">${S.warnings.length ? `<div class="notice"><strong>导入提示：请逐题核对</strong><ul class="warning-list">${S.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}</div><div id="reusePanel"></div></section>${docxReview()}<div class="editor-layout"><aside class="card"><h3>题目列表</h3><div class="list">${d.questions.map((v,i) => button('select-question',`${esc(v.number)}. ${esc((v.stem || '未填写题干').slice(0,30))}`,`data-index="${i}" class="${i === S.index ? 'active' : ''}"`)).join('') || empty('还没有题目')}</div></aside><section class="card">${q ? `<div class="page-head"><h2>第 ${esc(q.number)} 题</h2><div class="actions">${button('move-up','上移',S.index === 0 ? 'disabled' : '')}${button('move-down','下移',S.index === d.questions.length - 1 ? 'disabled' : '')}${button('remove-question','移出题集','class="danger"')}</div></div>${refNotice(q)}${questionForm(q)}` : empty('新建、复用或导入题目后，在这里完成可视化编辑。')}</section></div>`;
   }
-  function validateQuestion(q, published = true) {
+  function validateQuestionDetails(q, published = true) {
     const issues = [];
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(q.id)) issues.push('ID 应为 1—128 位英文、数字、下划线或连字符');
-    if (!banks().some((b) => b.id === q.bankId)) issues.push('请选择有效题库');
-    if (q.type !== 'single_choice') issues.push('仅支持单选题');
-    if (published && !q.stem.trim()) issues.push('题干不能为空');
-    if (published && ['A','B','C','D'].some((a) => !q.options[a]?.trim())) issues.push('A—D 四个选项必须完整');
-    if (!(published ? ['A','B','C','D'] : ['', 'A','B','C','D']).includes(q.answer)) issues.push('请选择正确答案');
-    if (!Number.isInteger(q.number) || q.number < 1 || q.number > 1000000) issues.push('题号应为 1—1000000 的整数');
-    if (!Number.isInteger(q.score) || q.score < 1 || q.score > 100000) issues.push('分值应为 1—100000 的整数');
-    if (!Number.isFinite(q.difficulty) || q.difficulty < 0 || q.difficulty > 1) issues.push('难度应在 0—1 之间');
+    const add = (text, field) => issues.push({ text, field });
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(q.id)) add('ID 应为 1—128 位英文、数字、下划线或连字符', 'id');
+    if (!banks().some((b) => b.id === q.bankId)) add('请选择有效题库', 'bankId');
+    if (q.type !== 'single_choice') add('仅支持单选题', 'type');
+    if (published && !q.stem.trim()) add('题干不能为空', 'stem');
+    if (published) for (const a of ['A','B','C','D']) if (!q.options[a]?.trim()) add(`选项 ${a} 不能为空`, `option${a}`);
+    if (!(published ? ['A','B','C','D'] : ['', 'A','B','C','D']).includes(q.answer)) add('请选择正确答案', 'answer');
+    if (!Number.isInteger(q.number) || q.number < 1 || q.number > 1000000) add('题号应为 1—1000000 的整数', 'number');
+    if (!Number.isInteger(q.score) || q.score < 1 || q.score > 100000) add('分值应为 1—100000 的整数', 'score');
+    if (!Number.isFinite(q.difficulty) || q.difficulty < 0 || q.difficulty > 1) add('难度应在 0—1 之间', 'difficulty');
     const allowed = pointSets().filter((p) => p.bankId === q.bankId).map((p) => p.id);
-    if (q.knowledgeIds.some((v) => !points().some((p) => p.id === v && allowed.includes(p.pointSetId)))) issues.push('存在未知或跨题库考点');
-    if (q.knowledgeIds.length > 100 || q.knowledge.length > 100 || q.knowledge.some((v) => v.length > 200)) issues.push('考点最多 100 项，每项文本不超过 200 字符');
-    if (q.stem.length > 100000 || q.explanation.length > 200000 || Object.values(q.options).some((v) => v.length > 20000) || q.source.length > 1000 || q.level.length > 100) issues.push('题目文本超过服务端长度限制');
-    if (q.image && !BQ.image(q.image).startsWith('<img')) issues.push('配图必须是 API 同源 /assets/ 下的栅格图路径');
+    if (q.knowledgeIds.some((v) => !points().some((p) => p.id === v && allowed.includes(p.pointSetId)))) add('存在未知或跨题库考点', 'knowledgeIds');
+    if (q.knowledgeIds.length > 100 || q.knowledge.length > 100 || q.knowledge.some((v) => v.length > 200)) add('考点最多 100 项，每项文本不超过 200 字符', 'knowledge');
+    if (q.stem.length > 100000) add('题干超过服务端长度限制', 'stem');
+    if (q.explanation.length > 200000) add('解析超过服务端长度限制', 'explanation');
+    const longOption = ['A','B','C','D'].find((a) => (q.options[a] || '').length > 20000);
+    if (longOption) add(`选项 ${longOption} 超过服务端长度限制`, `option${longOption}`);
+    if (q.source.length > 1000) add('来源超过服务端长度限制', 'source');
+    if (q.level.length > 100) add('关卡名称超过服务端长度限制', 'level');
+    if (q.image && !BQ.image(q.image).startsWith('<img')) add('配图必须是 API 同源 /assets/ 下的栅格图路径', 'image');
     return issues;
   }
+  function validateQuestion(q, published = true) { return validateQuestionDetails(q, published).map((issue) => issue.text); }
   function validateSet(published) {
     const d = S.draft;
     const issues = [];
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(d.id)) issues.push('题集 ID 格式不正确');
-    if (!d.title.trim() || !d.weekKey.trim()) issues.push('题集标题与周标识不能为空');
-    if (!libraries().some((l) => l.id === d.libraryId && l.bankId === d.bankId)) issues.push('题集库不属于选中的题库');
-    if (!Number.isInteger(d.durationSec) || d.durationSec < 0 || d.durationSec > 604800) issues.push('参考时长必须为 0—604800 的整数秒');
-    if (d.title.length > 500 || d.weekKey.length > 128 || d.subtitle.length > 2000) issues.push('题集信息超过服务端长度限制');
-    if (published && !d.questions.length) issues.push('已发布题集至少需要一题');
-    if (d.questions.length > 1000) issues.push('每个题集最多 1000 题');
+    const add = (text, field, index = -1) => issues.push({ text, field, index });
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(d.id)) add('题集 ID 格式不正确', 'id');
+    if (!d.title.trim()) add('题集标题不能为空', 'title');
+    if (!d.weekKey.trim()) add('周标识不能为空', 'weekKey');
+    if (!libraries().some((l) => l.id === d.libraryId && l.bankId === d.bankId)) add('题集库不属于选中的题库', 'libraryId');
+    if (!Number.isInteger(d.durationSec) || d.durationSec < 0 || d.durationSec > 604800) add('参考时长必须为 0—604800 的整数秒', 'durationSec');
+    if (d.title.length > 500) add('题集标题超过 500 字', 'title');
+    if (d.weekKey.length > 128) add('周标识超过 128 字', 'weekKey');
+    if (d.subtitle.length > 2000) add('副标题超过 2000 字', 'subtitle');
+    if (published && !d.questions.length) add('已发布题集至少需要一题', '');
+    if (d.questions.length > 1000) add('每个题集最多 1000 题', '');
     const seen = new Set();
     const numbers = new Set();
     d.questions.forEach((q,i) => {
-      if (seen.has(q.id)) issues.push(`第 ${i+1} 项题目 ID 重复`);
-      if (numbers.has(q.number)) issues.push(`题号 ${q.number} 重复`);
+      const prefix = `第 ${i+1} 题：`;
+      if (seen.has(q.id)) add(prefix + '题目 ID 重复', 'id', i);
+      if (numbers.has(q.number)) add(prefix + `题号 ${q.number} 重复`, 'number', i);
       seen.add(q.id); numbers.add(q.number);
-      if (q.bankId !== d.bankId) issues.push(`第 ${i+1} 项题目不属于本题集题库`);
-      validateQuestion(q, published).forEach((issue) => issues.push(`第 ${i+1} 项：${issue}`));
+      if (q.bankId !== d.bankId) add(prefix + '题目不属于本题集题库', 'bankId', i);
+      validateQuestionDetails(q, published).forEach((issue) => add(prefix + issue.text, issue.field, i));
     });
     return issues;
   }
   async function saveSet(published) {
     capture();
     const errors = validateSet(published);
-    if (errors.length) throw new Error((published ? '发布前请先完成校验：\n' : '保存草稿前请先完成：\n') + errors.join('\n'));
+    S.errors = errors;
+    if (errors.length) {
+      editor();
+      message(`${published ? '发布' : '保存草稿'}前还需处理 ${errors.length} 处问题，点击顶部列表可跳转`, true);
+      return;
+    }
     if (published && !confirm(`发布题集「${S.draft.title}」，共 ${S.draft.questions.length} 题？发布会用当前内容整体覆盖线上版本，学生端立即可见。`)) return;
     const payload = clone(S.draft);
     if (published) {
@@ -133,13 +187,15 @@
       const result = await api('/api/content/publish', payload);
       Object.assign(S.draft, result, { questions: result.questions.map((q) => normalize(q,result.bankId)), published: true });
     } else {
+      const refs = new Map(S.draft.questions.map((q) => [q.id, { setCount: q.setCount, draftCount: q.draftCount }]));
       const result = await api('/api/content/draft', payload);
-      Object.assign(S.draft, result.draft, { questions: result.draft.questions.map((q) => normalize(q, result.draft.bankId)) });
+      Object.assign(S.draft, result.draft, { questions: result.draft.questions.map((q) => normalize({ ...q, ...(refs.get(q.id) || {}) }, result.draft.bankId)) });
     }
     S.dirty = false;
     S.persisted = true;
     S.local = null;
     S.warnings = [];
+    S.errors = [];
     dropLocal(S.draft.id);
     editor();
     message(published ? '已发布，学生端可见（公共目录缓存按网关策略刷新）' : '草稿已保存到题库端，线上内容未变；确认后点“发布到学生端”');
@@ -156,10 +212,10 @@
     const data = await api('/api/content/questions?' + new URLSearchParams({ bank, q }));
     if (ticket !== S.ticket || !container.isConnected) return;
     S.results = data.questions || [];
-    container.innerHTML = `${table(['ID','题干','来源','操作'],S.results.map((v,i) => [esc(v.id),`<span>${esc((v.stem || '').slice(0,75))}</span>`,esc(v.source),button(reuse ? 'reuse-question' : 'edit-single', reuse ? '加入题集' : '编辑单题',`data-index="${i}"`)]))}<p class="muted">接口有数量上限，未找到时请使用更精确的搜索词。</p>`;
+    container.innerHTML = `${table(['ID','题干','来源','引用','操作'],S.results.map((v,i) => [esc(v.id),`<span>${esc((v.stem || '').slice(0,75))}</span>`,esc(v.source),`${Number(v.setCount) || 0} 个题集${Number(v.draftCount) ? ` · ${Number(v.draftCount)} 个草稿` : ''}`,button(reuse ? 'reuse-question' : 'edit-single', reuse ? '加入题集' : '编辑单题',`data-index="${i}"`)]))}<p class="muted">接口有数量上限，未找到时请使用更精确的搜索词。</p>`;
   }
   function singleEditor() {
-    $('singleEditor').innerHTML = `<section class="card"><h2>单题可视化编辑</h2><p class="notice">修改同 ID 题目会影响后续引用；题号、关卡与分值只是单题默认值，不应用于覆盖其他题集关联。</p>${questionForm(S.question,true)}</section>`;
+    $('singleEditor').innerHTML = `<section class="card"><h2>单题可视化编辑</h2><p class="notice">修改同 ID 题目会影响后续引用；题号、关卡与分值只是单题默认值，不应用于覆盖其他题集关联。</p>${refNotice(S.question,false)}${questionForm(S.question,true)}</section>`;
   }
   function showSingle(q) {
     if (S.dirty && !confirm('丢弃当前单题未保存的修改？')) return;
@@ -211,18 +267,19 @@
     if (!/^[A-Za-z0-9_-]+$/.test(d.id) || !d.bankId) throw new Error('导入前请填写有效题集 ID 并选择题库');
     const contentBase64 = await fileBase64(file,'docx');
     const result = await api('/api/content/import-docx',{ setId:d.id,fileName:file.name,contentBase64 });
-    if (result.setId !== d.id) throw new Error('导入结果不属于当前题集，未追加');
+    if (result.setId !== d.id) throw new Error('导入结果不属于当前题集，未采纳');
     if (!Array.isArray(result.questions) || !result.questions.length) throw new Error('未识别到题目：' + (result.warnings || []).join('；'));
-    const number = nextNumber();
-    const imported = result.questions.map((q,i) => normalize({...q, bankId:d.bankId, number:number+i},d.bankId));
-    if (d.questions.length + imported.length > 1000) throw new Error('导入后超过每题集 1000 题限制，未追加');
-    if (imported.some((q,i) => d.questions.some((v) => v.id === q.id) || imported.findIndex((v) => v.id === q.id) !== i)) throw new Error('导入题目 ID 与现有题目重复，未追加。请改用新的题集 ID 或手工处理，不会静默覆盖。');
-    d.questions.push(...imported);
-    S.index = d.questions.length - imported.length;
-    S.warnings = result.warnings || [];
-    S.dirty = true;
+    const existing = new Set(d.questions.map((q) => q.id));
+    const questions = result.questions.map((raw) => {
+      const q = normalize({ ...raw, bankId: d.bankId }, d.bankId);
+      if (existing.has(q.id)) q.id = id('q');
+      existing.add(q.id);
+      return q;
+    });
+    S.review = { fileName: file.name, questions, picked: questions.map(() => true), warnings: result.warnings || [] };
+    S.warnings = [];
     editor();
-    message(`已追加 ${imported.length} 题，尚未保存。请核对答案、选项、考点和解析。`);
+    message(`Word 解析出 ${questions.length} 题，请逐题核对后勾选采纳`);
   }
   function previewQuestion() {
     capture();
@@ -260,6 +317,12 @@
       await searchQuestions(false);
       message('单题已保存');
     }
+    if (formId === 'setSearch') {
+      S.setQuery = (data.q || '').trim();
+      S.setPage = 0;
+      listSets();
+      return;
+    }
     if (formId === 'searchQuestions') {
       if (S.dirty && !confirm('丢弃当前单题修改并搜索？')) return;
       S.dirty = false; S.question = null; $('singleEditor').innerHTML = '';
@@ -292,10 +355,106 @@
     if (name.startsWith('cloze-')) return BankCloze.action(S, name.slice(6), node);
     if (name.startsWith('ai-')) return BankAi.action(S, name.slice(3), node);
     if (name === 'refresh') return navigate(state.route);
+    if (name === 'clear-search') { S.setQuery = ''; S.setPage = 0; return listSets(); }
+    if (name === 'set-page') { S.setPage = Math.max(0, Number(node.dataset.page) || 0); return listSets(); }
+    if (name === 'duplicate-set') {
+      const sourceId = node.dataset.id;
+      if (!confirm('复制题集会生成新的题集 ID 和新的题目 ID，修改副本不影响原题集。继续？')) return;
+      const live = await api('/api/content/sets/' + encodeURIComponent(sourceId)).catch((error) => { if (error.status === 404) return null; throw error; });
+      const stored = (await api('/api/content/draft?id=' + encodeURIComponent(sourceId))).draft;
+      const source = stored || live;
+      if (!source) throw new Error('题集或草稿不存在');
+      const nextId = `${sourceId}-copy-${Date.now().toString(36).slice(-4)}`.slice(0, 120);
+      const questions = (source.questions || []).map((q, i) => {
+        const rest = clone(q);
+        delete rest.setCount; delete rest.draftCount; delete rest.revision;
+        return normalize({ ...rest, id: id('q'), number: i + 1 }, source.bankId);
+      });
+      const result = await api('/api/content/draft', { id: nextId, weekKey: source.weekKey, title: `${source.title}（副本）`.slice(0, 200), subtitle: source.subtitle || '', bankId: source.bankId, libraryId: source.libraryId, durationSec: source.durationSec, questions });
+      await load();
+      S.draft = { ...result.draft, published: false, questions: result.draft.questions.map((q) => normalize(q, result.draft.bankId)) };
+      S.index = S.draft.questions.length ? 0 : -1; S.persisted = true; S.dirty = false; S.errors = []; S.review = null; S.warnings = []; S.local = null; BQ.setRoute('edit'); editor();
+      message('已复制为新草稿，修改并发布后才会出现在学生端');
+      return;
+    }
+    if (name === 'export-set') {
+      const setId = node.dataset.id;
+      const live = await api('/api/content/sets/' + encodeURIComponent(setId)).catch((error) => { if (error.status === 404) return null; throw error; });
+      const stored = (await api('/api/content/draft?id=' + encodeURIComponent(setId))).draft;
+      if (!live && !stored) throw new Error('题集或草稿不存在');
+      saveFile(`题集-${setId}.json`, { schema: 'btze.bank.set.v1', exportedAt: new Date().toISOString(), set: live, draft: stored });
+      message('已导出该题集 JSON（含草稿）');
+      return;
+    }
+    if (name === 'export-library') {
+      const ids = [...new Set([...(S.catalog.sets || []).map((s) => s.id), ...drafts().map((d) => d.id)])];
+      const sets = [];
+      for (const setId of ids) {
+        const live = await api('/api/content/sets/' + encodeURIComponent(setId)).catch((error) => { if (error.status === 404) return null; throw error; });
+        const stored = (await api('/api/content/draft?id=' + encodeURIComponent(setId))).draft;
+        sets.push({ set: live, draft: stored });
+      }
+      saveFile(`题库备份-${new Date().toISOString().slice(0, 10)}.json`, { schema: 'btze.bank.backup.v1', exportedAt: new Date().toISOString(), banks: banks(), pointSets: pointSets(), points: points(), sets });
+      message(`已导出 ${sets.length} 个题集及其草稿`);
+      return;
+    }
+    if (name === 'jump-error') {
+      capture();
+      const index = Number(node.dataset.index);
+      const field = node.dataset.field || '';
+      if (index >= 0 && S.draft?.questions[index]) S.index = index;
+      editor();
+      const target = index >= 0
+        ? (field ? document.querySelector(`#questionForm [name="${field}"]`) : $('questionForm'))
+        : (field ? document.querySelector(`#setMeta [name="${field}"]`) : $('setMeta'));
+      if (target) { target.focus({ preventScroll: true }); target.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      return;
+    }
+    if (name === 'validate-set') {
+      capture();
+      S.errors = validateSet(true);
+      editor();
+      message(S.errors.length ? `发现 ${S.errors.length} 处问题，点击顶部列表可跳转` : '检查通过，可以发布到学生端', S.errors.length > 0);
+      return;
+    }
+    if (name === 'clone-question') {
+      capture();
+      const q = activeQuestion();
+      if (!q) return;
+      const from = q.id;
+      q.id = id('q');
+      delete q.revision;
+      q.setCount = 0;
+      q.draftCount = 0;
+      S.dirty = true;
+      if (state.route === 'edit') {
+        editor();
+        message(`已复制为新题 ${q.id}（原题 ${from} 保持不变），发布只影响本题集`);
+      } else {
+        singleEditor();
+        message(`已复制为新题 ${q.id}（原题 ${from} 保持不变），保存后成为独立题目`);
+      }
+      return;
+    }
+    if (name === 'docx-adopt') {
+      capture();
+      const review = S.review;
+      if (!review) return;
+      const chosen = review.questions.filter((q, i) => review.picked[i]);
+      if (!chosen.length) throw new Error('请至少勾选一道题');
+      if (S.draft.questions.length + chosen.length > 1000) throw new Error('采纳后超过每题集 1000 题限制');
+      let number = nextNumber();
+      chosen.forEach((q) => { q.number = number++; S.draft.questions.push(q); });
+      S.index = S.draft.questions.length - 1;
+      S.review = null; S.dirty = true; editor();
+      message(`已采纳 ${chosen.length} 题到页面草稿，请继续核对并保存草稿或发布`);
+      return;
+    }
+    if (name === 'docx-cancel') { S.review = null; editor(); message('已放弃本次 Word 导入'); return; }
     if (name === 'new-set') {
       S.draft = { id:id('set'),weekKey:id('week'),title:'新题集',subtitle:'',bankId:banks()[0]?.id || '',libraryId:'',durationSec:1800,questions:[],published:false };
       S.draft.libraryId = libraries().find((l) => l.bankId === S.draft.bankId)?.id || '';
-      S.dirty = true; S.persisted = false; S.index = -1; S.warnings = []; S.local = null; BQ.setRoute('edit'); editor();
+      S.dirty = true; S.persisted = false; S.index = -1; S.warnings = []; S.errors = []; S.review = null; S.local = null; BQ.setRoute('edit'); editor();
     }
     if (name === 'open-set') {
       const setId = node.dataset.id;
@@ -304,13 +463,20 @@
       const source = stored || live;
       if (!source) throw new Error('题集或草稿不存在');
       S.draft = { ...source, published: Boolean(live?.published), questions: (source.questions || []).map((q) => normalize(q, source.bankId)) };
-      S.index = S.draft.questions.length ? 0 : -1; S.persisted = true; S.dirty = false; S.warnings = []; S.local = localDraft(setId); BQ.setRoute('edit'); editor();
+      if (stored) {
+        const liveById = new Map((live?.questions || []).map((q) => [q.id, q]));
+        S.draft.questions.forEach((q) => {
+          const ref = liveById.get(q.id);
+          Object.assign(q, ref ? { setCount: ref.setCount, draftCount: ref.draftCount } : { setCount: 0, draftCount: 1 });
+        });
+      }
+      S.index = S.draft.questions.length ? 0 : -1; S.persisted = true; S.dirty = false; S.warnings = []; S.errors = []; S.review = null; S.local = localDraft(setId); BQ.setRoute('edit'); editor();
     }
     if (name === 'restore-local') {
       const stored = S.local?.draft;
       if (!stored) return;
       S.draft = { ...stored, questions: (stored.questions || []).map((q) => normalize(q, stored.bankId)) };
-      S.local = null; S.dirty = true; S.index = S.draft.questions.length ? 0 : -1;
+      S.local = null; S.dirty = true; S.index = S.draft.questions.length ? 0 : -1; S.errors = []; S.review = null;
       editor(); message('已恢复本机草稿，请核对后保存或发布（本机副本仍在，直到保存成功）');
     }
     if (name === 'discard-local') {
@@ -395,6 +561,13 @@
   }
   document.addEventListener('input', (event) => { if (event.target.closest('#setMeta,#questionForm,#entityForm')) { S.dirty = true; updateDirtyNotice(); stash(); } });
   document.addEventListener('change', (event) => {
+    const pick = event.target.closest?.('[data-docx-pick]');
+    if (pick && S.review) {
+      S.review.picked[Number(pick.dataset.docxPick)] = event.target.checked;
+      const count = $('docxCount');
+      if (count) count.textContent = String(S.review.questions.filter((q, i) => S.review.picked[i]).length);
+      return;
+    }
     const form = event.target.form;
     if (form?.getAttribute('id') === 'entityForm') S.dirty = true;
     if (form?.getAttribute('id') === 'entityForm' && event.target.name === 'kind') entityParent(event.target.value);
@@ -413,10 +586,10 @@
     if (S.pending) return false;
     if (window.BankAi && !BankAi.canLeave()) return false;
     if (S.dirty && !confirm('有未保存的内容，确定丢弃并离开？本机自动保存的草稿仍会保留。')) return false;
-    S.dirty = false; S.question = null; if (route !== 'edit') S.draft = null;
+    S.dirty = false; S.question = null; if (route !== 'edit') { S.draft = null; S.review = null; S.errors = []; }
     return true;
   }
   window.addEventListener('beforeunload', (event) => { if (S.dirty || S.pending || state.working) { flushStash(); event.preventDefault(); event.returnValue = ''; } });
-  window.Site = { home:'sets', render, submit, action, canLeave, reset() { S.cloze = null; S.draft = null; S.question = null; S.dirty = false; S.catalog = {banks:[],pointSets:[],points:[],sets:[]}; S.bank = ''; S.search = ''; S.results = []; S.warnings = []; S.entity = null; S.entities = []; S.local = null; S.pending = false; S.ticket++; BankAi.reset(); } };
+  window.Site = { home:'sets', render, submit, action, canLeave, reset() { S.cloze = null; S.draft = null; S.question = null; S.dirty = false; S.catalog = {banks:[],pointSets:[],points:[],sets:[]}; S.bank = ''; S.search = ''; S.results = []; S.warnings = []; S.entity = null; S.entities = []; S.local = null; S.pending = false; S.errors = []; S.setQuery = ''; S.setPage = 0; S.review = null; S.ticket++; BankAi.reset(); } };
   BQ.boot();
 })();

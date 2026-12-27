@@ -8,6 +8,9 @@
   const button = (action, text, attrs = '') => `<button type="button" data-action="cloze-${action}" ${attrs}>${text}</button>`;
   const options = (items, value) => items.map((t) => option(t.id, t.name, value)).join('');
   const original = new WeakMap();
+  function highlight(lesson) {
+    return esc(lesson.text).replace(marker, (_, n) => `<button type="button" class="cloze-gap" data-action="cloze-gap" data-index="${Number(n) - 1}" title="第 ${n} 空">${n}</button>`);
+  }
 
   function shuffle(items) {
     for (let i = items.length - 1; i > 0; i--) {
@@ -106,6 +109,7 @@
         <label class="check"><input type="checkbox" name="enabled" ${t.enabled ? 'checked' : ''}>启用词条</label>${button('delete-term','删除词条','class="danger"')}` : empty('先添加词条，再为章节挖空')}</section>
       <section class="card"><h2>章节 · ${lessons.length}</h2><div class="toolbar">${select('选择章节','lesson',lessons.map((item) => option(item.id,`${item.published ? '已发布' : '草稿'} · ${[item.book, item.chapter, item.title || '未命名章节'].filter(Boolean).join(' / ')}`,lessonId)).join(''))}${button('add-lesson','新增章节')}</div>
       ${l ? `${field('教材册（可选）','book',l.book || '')}${field('章（可选）','chapter',l.chapter || '')}${field('节标题','title',l.title)}${area('原文（选中文字后挖空，请保留编号）','text',l.text,'id="clozeText" rows="8"')}
+        <div class="notice"><strong>原文预览</strong><div class="cloze-source" id="clozeSource">${highlight(l)}</div><p class="muted">点击编号可跳到对应填空设置；未挖空部分按原文显示。</p></div>
         <div class="actions">${button('insert','选中文字挖空','class="primary"')}${button('reorder','按原文重排编号')}${button('preview','随机预览')}</div>
         <div class="actions">${l.published ? button('unpublish','下架') : button('draft','保存草稿')}${button('publish',l.published ? '更新发布' : '发布','class="primary"')}${button('delete-lesson','删除章节','class="danger"')}</div>` : empty('暂无章节')}</section>
       <div id="clozePreview"></div>${l ? l.blanks.map((b,i) => blankEditor(b,i,terms,points)).join('') : ''}</div>`;
@@ -145,6 +149,7 @@
       section.querySelector('summary').textContent = `干扰项 · 优先 ${b.prefer.length} / 排除 ${b.exclude.length}`;
     } else if (['book', 'chapter', 'title', 'text'].includes(name)) {
       l[name] = value;
+      if (name === 'text') $('clozeSource').innerHTML = highlight(l);
       if (name !== 'text') $('cloze').querySelector('[name="lesson"]').selectedOptions[0].textContent = `${l.published ? '已发布' : '草稿'} · ${[l.book, l.chapter, l.title || '未命名章节'].filter(Boolean).join(' / ')}`;
     } else if (name === 'name') {
       t.name = value;
@@ -181,6 +186,11 @@
     const l = lessons.find((item) => item.id === c.lessonId);
     message('');
     if (name === 'preview') return preview(l,terms);
+    if (name === 'gap') {
+      const card = document.querySelector(`[data-blank="${Number(node.dataset.index)}"]`);
+      if (card) { card.scrollIntoView({ behavior:'smooth', block:'center' }); card.querySelector('select')?.focus({ preventScroll:true }); }
+      return;
+    }
     if (['save','draft','publish','unpublish'].includes(name)) {
       const data = JSON.parse(JSON.stringify(c.data));
       if (name !== 'save') data.lessons.find((item) => item.id === l.id).published = name === 'publish';

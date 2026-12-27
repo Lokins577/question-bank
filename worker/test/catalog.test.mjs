@@ -40,7 +40,7 @@ test('真实 D1 发布生命周期、公开答案隔离与共享题目 revision'
   const play = await call('/api/sets/s1/play', undefined, null);
   assert.equal(play.status, 200);
   assert.ok(!JSON.stringify(play.data).includes('秘密解析'));
-  for (const key of ['answer', 'explanation', 'revision']) assert.ok(!(key in play.data.questions[0]));
+  for (const key of ['answer', 'explanation', 'revision', 'setCount', 'draftCount']) assert.ok(!(key in play.data.questions[0]));
   assert.ok(!('revision' in play.data));
   assert.equal((await call('/api/sets', undefined, null)).data.sets.length, 1);
   assert.equal((await call('/api/banks', undefined, null)).data.banks[0].libraries[0].sets.length, 1);
@@ -57,6 +57,23 @@ test('真实 D1 发布生命周期、公开答案隔离与共享题目 revision'
   assert.equal((await call('/api/content/catalog', undefined, null)).status, 401);
   assert.equal((await call('/api/content/catalog', undefined, 'teacher')).status, 403);
   assert.equal(await handleCatalog({ path: '/api/other' }), undefined);
+});
+
+test('真实 D1 单题引用计数与公开快照隔离', async t => {
+  const { call } = await fixture(t);
+  assert.equal((await call('/api/content/publish', { id: 's1', questions: [{ ...question, id: 'shared' }] })).status, 200);
+  const shared = (await call('/api/content/questions')).data.questions.find(item => item.id === 'shared');
+  assert.equal(shared.setCount, 1);
+  assert.equal(shared.draftCount, 0);
+  assert.equal((await call('/api/content/publish', { id: 's2', questions: [shared] })).status, 200, '共享题目应可再次发布');
+  assert.equal((await call('/api/content/draft', { id: 's3', title: '草稿', libraryId: 'lib_weekly', questions: [shared] })).status, 200);
+  const counted = (await call('/api/content/questions')).data.questions.find(item => item.id === 'shared');
+  assert.equal(counted.setCount, 2);
+  assert.equal(counted.draftCount, 1);
+  assert.equal((await call('/api/content/sets/s1')).data.questions[0].setCount, 2);
+  const play = await call('/api/sets/s1/play', undefined, null);
+  assert.ok(!('setCount' in play.data.questions[0]));
+  assert.ok(!('draftCount' in play.data.questions[0]));
 });
 
 test('真实 D1 目录、考点引用、搜索及删除保护', async t => {

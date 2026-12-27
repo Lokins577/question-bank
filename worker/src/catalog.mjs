@@ -80,6 +80,20 @@ async function snapshot(env) {
   data.drafts = drafts.flatMap(row => {
     try { return [{ ...JSON.parse(row.data), updatedAt: row.updated_at }]; } catch { return []; }
   });
+  const refs = new Map();
+  const bump = (qid, key) => {
+    const entry = refs.get(qid) || { sets: 0, drafts: 0 };
+    entry[key]++;
+    refs.set(qid, entry);
+  };
+  for (const set of data.sets) if (set.published) for (const qid of new Set(set.questions.map(q => q.id))) bump(qid, 'sets');
+  for (const draft of data.drafts) for (const qid of new Set((Array.isArray(draft.questions) ? draft.questions : []).map(q => q?.id).filter(Boolean))) bump(qid, 'drafts');
+  const attach = (q) => {
+    q.setCount = refs.get(q.id)?.sets || 0;
+    q.draftCount = refs.get(q.id)?.drafts || 0;
+  };
+  for (const q of data.questions) attach(q);
+  for (const set of data.sets) for (const q of set.questions) attach(q);
   return data;
 }
 
@@ -256,7 +270,7 @@ export async function handleCatalog(ctx = {}) {
       if (!set) fail(404, '题集不存在');
       if (!play) return set;
       const { revision: ignored, ...publicSet } = set;
-      publicSet.questions = set.questions.map(({ answer, explanation, revision, ...q }) => q);
+      publicSet.questions = set.questions.map(({ answer, explanation, revision, setCount, draftCount, ...q }) => q);
       return publicSet;
     }
     if (path === '/api/content/catalog') return catalog(data);

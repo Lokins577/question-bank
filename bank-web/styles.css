@@ -109,6 +109,11 @@ tr:last-child td { border-bottom:0; }
 .ai-pick input { width:17px; height:17px; }
 button.link { padding:0; border:0; background:none; color:var(--danger); font-weight:600; text-decoration:underline; font-size:13px; text-align:left; }
 button.link:hover:not(:disabled) { background:none; border:0; }
+.error-notice { background:#fff2f0; border-color:#f3cbc4; color:#8a2f24; }
+.error-notice button.link { color:#8a2f24; }
+.cloze-source { margin-top:8px; padding:14px 16px; background:#faf8ff; border:1px dashed var(--line); border-radius:10px; line-height:2.2; white-space:pre-wrap; overflow-wrap:anywhere; }
+.cloze-gap { display:inline-flex; align-items:center; justify-content:center; min-width:26px; height:24px; padding:0 7px; margin:0 2px; border-radius:6px; border:1px solid var(--primary); background:var(--soft); color:var(--primary); font-weight:700; font-size:12px; vertical-align:baseline; }
+.cloze-gap:hover:not(:disabled) { background:var(--primary); color:white; border-color:var(--primary); }
 #cloze { overflow-wrap:anywhere; }
 #cloze .points { min-width:0; }
 #cloze summary { cursor:pointer; margin-bottom:12px; }
