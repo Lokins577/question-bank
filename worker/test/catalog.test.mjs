@@ -117,3 +117,44 @@ test('真实 R2 PNG 内容检查、哈希路径与读回', async t => {
   assert.equal((await call('/api/content/upload-image', { fileName: 'x.png', contentBase64: corrupt.toString('base64') })).status, 400);
   assert.equal((await call(`/assets/uploads/${'0'.repeat(64)}.png`, undefined, null)).status, 404);
 });
+
+test('真实 D1 草稿与线上隔离、发布后自动清理', async t => {
+  const { call } = await fixture(t);
+  const live = await call('/api/content/publish', { id: 's1', title: '线上题集', questions: [{ ...question, id: 'q1' }] });
+  assert.equal(live.status, 200, JSON.stringify(live.data));
+  const first = live.data;
+  const draftBody = { id: 's1', title: '草稿标题', weekKey: first.weekKey, libraryId: 'lib_weekly', revision: first.revision,
+    questions: [{ ...first.questions[0], stem: '草稿题干' }, { ...question, id: 'q2', stem: '新增草稿题', number: 2 }] };
+  const saved = await call('/api/content/draft', draftBody);
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.draft.questions.length, 2);
+  assert.equal(saved.data.draft.revision, first.revision);
+  const catalog = (await call('/api/content/catalog')).data;
+  assert.equal(catalog.sets.find(set => set.id === 's1').title, '线上题集');
+  assert.equal(catalog.drafts.length, 1);
+  assert.equal(catalog.drafts[0].title, '草稿标题');
+  assert.equal(catalog.drafts[0].published, true);
+  assert.equal(catalog.drafts[0].questionCount, 2);
+  const play = await call('/api/sets/s1/play', undefined, null);
+  assert.ok(!JSON.stringify(play.data).includes('草稿题干'));
+  const loaded = (await call('/api/content/draft?id=s1')).data.draft;
+  assert.equal(loaded.questions[0].stem, '草稿题干');
+  assert.deepEqual(loaded.questions[0].options, first.questions[0].options);
+  const published = await call('/api/content/publish', { ...loaded, published: true });
+  assert.equal(published.status, 200, JSON.stringify(published.data));
+  assert.equal(published.data.title, '草稿标题');
+  assert.equal((await call('/api/content/catalog')).data.drafts.length, 0);
+  assert.equal((await call('/api/content/draft?id=s1')).data.draft, null);
+  assert.equal((await call('/api/content/draft', { id: 's2', title: '只有草稿', weekKey: 'w2', libraryId: 'lib_weekly', questions: [{ ...question, id: 'q3' }] })).status, 200);
+  assert.equal((await call('/api/content/sets/s2')).status, 404);
+  assert.ok((await call('/api/content/catalog')).data.drafts.some(draft => draft.id === 's2'));
+  assert.equal((await call('/api/content/draft', { id: 's2', discard: true })).status, 200);
+  assert.equal((await call('/api/content/catalog')).data.drafts.length, 0);
+  assert.equal((await call('/api/content/draft', { id: 's3', title: 'x', libraryId: 'lib_weekly', questions: 'nope' })).status, 400);
+  assert.equal((await call('/api/content/draft', { id: 's3', title: 'x', libraryId: 'missing', questions: [] })).status, 400);
+  assert.equal((await call('/api/content/draft', { id: 's3', title: 'x', libraryId: 'lib_weekly', questions: [{ ...question, id: 'q1' }, { ...question, id: 'q1' }] })).status, 400);
+  assert.equal((await call('/api/content/draft', { id: 's3', title: 'x', libraryId: 'lib_weekly', questions: [{ ...question, answer: 'E' }] })).status, 400);
+  assert.equal((await call('/api/content/draft', { id: 's3', title: 'x', libraryId: 'lib_weekly', questions: [{ ...question, id: 'qz' }] })).status, 200);
+  const untouched = await call('/api/content/publish', { id: 's2', title: '未发布校验', published: false, questions: [] });
+  assert.equal(untouched.status, 200);
+});

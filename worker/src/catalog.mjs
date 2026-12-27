@@ -51,8 +51,9 @@ async function snapshot(env) {
     'SELECT * FROM questions ORDER BY bank_id,number,qid',
     'SELECT * FROM question_points ORDER BY position,point_id',
     'SELECT * FROM sets ORDER BY created_at,id', 'SELECT * FROM set_questions ORDER BY position,qid',
+    'SELECT * FROM set_drafts ORDER BY updated_at DESC',
   ].map(sql => env.DB.prepare(sql)));
-  const [version, banks, libraries, pointSets, points, questions, links, sets, members] = results.map(result => result.results);
+  const [version, banks, libraries, pointSets, points, questions, links, sets, members, drafts] = results.map(result => result.results);
   const data = { version: version[0].version, banks, libraries, pointSets, points, questions: [], sets: [] };
   for (const row of questions) {
     const q = { ...JSON.parse(row.data), bankId: row.bank_id, number: row.number, level: row.level, score: row.default_score };
@@ -76,6 +77,9 @@ async function snapshot(env) {
     set.revision = await digest(canonical(set));
     data.sets.push(set);
   }
+  data.drafts = drafts.flatMap(row => {
+    try { return [{ ...JSON.parse(row.data), updatedAt: row.updated_at }]; } catch { return []; }
+  });
   return data;
 }
 
@@ -91,9 +95,17 @@ function metadata(set) {
 
 function catalog(data, publishedOnly = false) {
   const sets = data.sets.filter(set => !publishedOnly || set.published).map(metadata);
-  return { banks: data.banks.map(bank => ({ ...bank, libraries: data.libraries.filter(library => library.bank_id === bank.id).map(library => ({ ...library, sets: sets.filter(set => set.libraryId === library.id) })) })),
+  const result = { banks: data.banks.map(bank => ({ ...bank, libraries: data.libraries.filter(library => library.bank_id === bank.id).map(library => ({ ...library, sets: sets.filter(set => set.libraryId === library.id) })) })),
     pointSets: data.pointSets.map(row => ({ id: row.id, bankId: row.bank_id, name: row.name })),
     points: data.points.map(row => ({ id: row.id, pointSetId: row.point_set_id, name: row.name })), sets };
+  if (!publishedOnly) result.drafts = (data.drafts || []).map(draft => {
+    const live = data.sets.find(set => set.id === draft.id);
+    return { id: draft.id, title: draft.title, weekKey: draft.weekKey, subtitle: draft.subtitle, bankId: draft.bankId,
+      libraryId: draft.libraryId, durationSec: draft.durationSec, questionCount: (draft.questions || []).length,
+      totalScore: (draft.questions || []).reduce((sum, q) => sum + (Number(q.score) || 0), 0),
+      published: Boolean(live?.published), updatedAt: draft.updatedAt };
+  });
+  return result;
 }
 
 async function write(env, data, statements) {
@@ -142,6 +154,55 @@ function normalize(data, raw, bank, incomplete = false) {
     level: text(raw.level ?? existing?.level ?? '', 100), score: integer(raw.score ?? Math.max(2, rounded), 1, 100000) };
 }
 
+function draftQuestion(raw, index, setId, bankId) {
+  const prefix = `第 ${index + 1} 题：`;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail(400, `${prefix}必须是对象`);
+  let qid;
+  try { qid = raw.id ? id(raw.id) : `${setId}-q${index + 1}`; } catch { fail(400, `${prefix}题目 ID 无效`); }
+  const number = raw.number === undefined ? index + 1 : integer(raw.number, 1, 1000000);
+  const difficulty = raw.difficulty ?? 0.85;
+  if (typeof difficulty !== 'number' || !Number.isFinite(difficulty) || difficulty < 0 || difficulty > 1) fail(400, `${prefix}难度无效`);
+  const options = raw.options ?? {};
+  if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !'ABCD'.includes(key) || key.length !== 1)) fail(400, `${prefix}选项无效`);
+  const answer = text(raw.answer ?? '', 1).toUpperCase();
+  if (!['', 'A', 'B', 'C', 'D'].includes(answer)) fail(400, `${prefix}答案必须为 A、B、C、D 之一`);
+  let knowledge = raw.knowledge ?? [];
+  if (typeof knowledge === 'string') knowledge = knowledge.split(',').map(value => value.trim()).filter(Boolean);
+  if (!Array.isArray(knowledge) || knowledge.length > 100) fail(400, `${prefix}考点列表无效`);
+  const knowledgeIds = Array.isArray(raw.knowledgeIds) ? raw.knowledgeIds.map(value => id(value)) : [];
+  if (knowledgeIds.length > 100) fail(400, `${prefix}关联考点过多`);
+  const question = { id: qid, bankId, number, type: 'single_choice', stem: text(raw.stem ?? '', 100000),
+    options: Object.fromEntries([...'ABCD'].map(key => [key, text(options[key] ?? '', 20000)])), answer,
+    explanation: text(raw.explanation ?? '', 200000), difficulty, source: text(raw.source ?? '', 1000),
+    knowledge: [...new Set(knowledge.map(name => text(name, 200, true)))], knowledgeIds: [...new Set(knowledgeIds)],
+    image: text(raw.image ?? '', 1000), level: text(raw.level ?? '', 100), score: raw.score === undefined ? 3 : integer(raw.score, 1, 100000) };
+  const revision = text(raw.revision ?? '', 128);
+  if (revision) question.revision = revision;
+  return question;
+}
+
+function draftSet(data, body) {
+  if (!body.libraryId) fail(400, '请选择题集库');
+  const setId = id(body.id), libraryId = id(body.libraryId);
+  const library = data.libraries.find(row => row.id === libraryId);
+  if (!library) fail(400, '题集库不存在');
+  const raw = body.questions ?? [];
+  if (!Array.isArray(raw) || raw.length > 1000) fail(400, '题目数量无效');
+  const draft = { id: setId, weekKey: text(body.weekKey ?? setId, 128, true), title: text(body.title ?? '未命名题集', 500, true),
+    subtitle: text(body.subtitle ?? '', 2000), bankId: library.bank_id, libraryId, durationSec: integer(body.durationSec ?? 0, 0, 604800),
+    questions: [] };
+  const seen = new Set();
+  draft.questions = raw.map((q, index) => {
+    const value = draftQuestion(q, index, setId, library.bank_id);
+    if (seen.has(value.id)) fail(400, `第 ${index + 1} 题：题目 ID 重复`);
+    seen.add(value.id);
+    return value;
+  });
+  const revision = text(body.revision ?? '', 128);
+  if (revision) draft.revision = revision;
+  return draft;
+}
+
 async function questionStatements(env, data, q, defaults) {
   const old = data.questions.find(item => item.id === q.id);
   const stored = { ...q };
@@ -160,7 +221,7 @@ const entities = { banks: ['banks'], libraries: ['libraries', 'bank_id', 'bankId
 export async function handleCatalog(ctx = {}) {
   const { env, request, path, method, body = {}, user } = ctx;
   const url = ctx.url || (request ? new URL(request.url) : new URL('http://localhost'));
-  const content = /^\/api\/content\/(catalog|questions|sets\/[^/]+|banks|libraries|point-sets|points|delete|publish|unpublish|upload-image)$/.test(path || '');
+  const content = /^\/api\/content\/(catalog|questions|sets\/[^/]+|draft|banks|libraries|point-sets|points|delete|publish|unpublish|upload-image)$/.test(path || '');
   const play = /^\/api\/sets\/([^/]+)\/play$/.exec(path || '');
   if (!content && !play && !['/api/banks', '/api/sets'].includes(path) && !path?.startsWith('/assets/')) return undefined;
   if (content) {
@@ -178,6 +239,12 @@ export async function handleCatalog(ctx = {}) {
   if (method === 'POST' && path === '/api/content/upload-image') {
     if (typeof body.contentBase64 !== 'string' || body.contentBase64.length > 11184812 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(body.contentBase64)) fail(400, '图片编码无效');
     return { image: await saveAsset(env, 'uploads', body.fileName, Uint8Array.from(atob(body.contentBase64), c => c.charCodeAt(0))) };
+  }
+  if (method === 'GET' && path === '/api/content/draft') {
+    const setId = id(url.searchParams.get('id') || '');
+    const row = await env.DB.prepare('SELECT data,updated_at FROM set_drafts WHERE id=?').bind(setId).first();
+    if (!row) return { draft: null };
+    return { draft: { ...JSON.parse(row.data), updatedAt: row.updated_at } };
   }
   const data = await snapshot(env);
   if (method === 'GET') {
@@ -223,6 +290,18 @@ export async function handleCatalog(ctx = {}) {
     await write(env, data, [env.DB.prepare(`DELETE FROM ${table} WHERE id=?`).bind(entityId)]);
     return { ok: true };
   }
+  if (path === '/api/content/draft') {
+    const setId = id(body.id);
+    if (body.discard) {
+      await env.DB.prepare('DELETE FROM set_drafts WHERE id=?').bind(setId).run();
+      return { ok: true, id: setId, discarded: true };
+    }
+    const draft = draftSet(data, body), encoded = canonical(draft);
+    if (encoded.length > 4194304) fail(413, '草稿内容过大');
+    await env.DB.prepare("INSERT INTO set_drafts(id,data,updated_at) VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at").bind(setId, encoded).run();
+    const row = await env.DB.prepare('SELECT updated_at FROM set_drafts WHERE id=?').bind(setId).first();
+    return { draft: { ...draft, updatedAt: row?.updated_at || '' } };
+  }
   if (path === '/api/content/questions') {
     const q = normalize(data, body);
     await write(env, data, await questionStatements(env, data, q, true));
@@ -251,7 +330,8 @@ export async function handleCatalog(ctx = {}) {
     if (new Set(qs.map(q => q.id)).size !== qs.length || new Set(qs.map(q => q.number)).size !== qs.length || qs.some(q => !q.number)) fail(400, '重复 ID、题号或零题号');
     const statements = [env.DB.prepare('INSERT INTO sets(id,week_key,title,subtitle,library_id,duration_sec,published) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET week_key=excluded.week_key,title=excluded.title,subtitle=excluded.subtitle,library_id=excluded.library_id,duration_sec=excluded.duration_sec,published=excluded.published')
       .bind(setId, text(body.weekKey ?? old?.weekKey ?? setId, 128, true), text(body.title ?? old?.title ?? '未命名题集', 500, true), text(body.subtitle ?? old?.subtitle ?? '', 2000), libraryId, integer(body.durationSec ?? old?.durationSec ?? 0, 0, 604800), Number(published)),
-    env.DB.prepare('DELETE FROM set_questions WHERE set_id=?').bind(setId)];
+    env.DB.prepare('DELETE FROM set_questions WHERE set_id=?').bind(setId),
+    env.DB.prepare('DELETE FROM set_drafts WHERE id=?').bind(setId)];
     for (const [index, q] of qs.entries()) {
       statements.push(...await questionStatements(env, data, q, false), env.DB.prepare('INSERT INTO set_questions VALUES(?,?,?,?,?,?)').bind(setId, q.id, index + 1, q.number, q.level, q.score));
     }
