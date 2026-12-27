@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>生物闯关 · 题库站</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="config.js"></script>
+  <script defer src="core.js"></script>
+  <script defer src="cloze.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body data-site="bank">
+  <a class="skip" href="#content">跳转到正文</a>
+  <header class="topbar"><div class="brand"><span class="brand-mark">B</span><div>生物闯关<small>CONTENT / 题库站</small></div></div><div class="identity" id="identity">未登录</div><button id="logout" hidden>退出登录</button></header>
+  <div class="layout"><aside class="sidebar"><div class="site-note">让好题被看见<br><strong>内容，从这里生长。</strong></div><nav id="navigation" aria-label="题库导航" hidden><button data-route="sets">01　题集工作台</button><button data-route="questions">02　单题资源库</button><button data-route="catalog">03　目录与考点</button><button data-route="cloze">04　教材填空</button><button data-route="account">05　个人设置</button></nav><p class="sidebar-foot">仅 editor / admin<br>可视化编辑 · 发布前校验</p></aside><main><div id="status" class="status" role="status" aria-live="polite"></div><div id="content"></div><footer>题库站 / 同 ID 复用题目，题号、关卡和分值属于题集关联</footer></main></div>
+</body>
+</html>

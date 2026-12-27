@@ -1,0 +1,16 @@
+name = "btze-native-api"
+main = "src/native.mjs"
+compatibility_date = "2026-07-01"
+
+[vars]
+ALLOWED_ORIGINS = "http://localhost:8080"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "btze-native-local"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "btze-native-local-images"

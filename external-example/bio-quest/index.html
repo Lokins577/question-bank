@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>生物闯关 · 每周周测训练场</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">🧬</div>
+        <div>生物闯关<small>每周周测 · 游戏化训练</small></div>
+      </div>
+      <div class="topbar-spacer"></div>
+      <nav>
+        <button class="nav-btn active" data-page="home">首页</button>
+        <button class="nav-btn" data-page="levels">关卡</button>
+        <button class="nav-btn" data-page="board">排行榜</button>
+        <button class="nav-btn" data-page="teacher">教师入口</button>
+      </nav>
+      <button class="user-chip" id="profileBtn" title="设置昵称与班级">游客</button>
+    </div>
+  </header>
+
+  <main class="page" id="mainContent">
+    <!-- 首页 -->
+    <section id="page-home">
+      <div class="hero">
+        <div class="hero-content">
+          <span class="eyebrow" id="heroWeek">第 01 周周测</span>
+          <h1>把高考生物题，闯成你的战绩</h1>
+          <p id="heroSub">高考真题 / 模拟题精选 · 难度系数 0.75 以上</p>
+          <div class="hero-actions">
+            <button class="btn btn-primary" id="startBtn">🚀 开始本周闯关</button>
+            <button class="btn btn-outline" id="practiceBtn">🧪 免费练习（不计分）</button>
+            <button class="btn btn-outline" id="boardBtn">🏆 查看排行榜</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-card"><span class="icon">📝</span><div class="label">本周题目</div><div class="value" id="statWeek">30</div></div>
+        <div class="stat-card"><span class="icon">🗺️</span><div class="label">知识关卡</div><div class="value" id="statLevels">6</div></div>
+        <div class="stat-card"><span class="icon">⭐</span><div class="label">我的积分</div><div class="value" id="statScore">0</div></div>
+        <div class="stat-card"><span class="icon">🎯</span><div class="label">答对情况</div><div class="value" id="statCorrect">0</div></div>
+      </div>
+
+      <div class="section-head">
+        <div><h2>本周关卡地图</h2><p>按知识模块分组，点击卡片进入对应关卡</p></div>
+        <div class="week-tabs" id="weekTabs"></div>
+      </div>
+      <div class="level-grid" id="levelGrid"></div>
+
+      <div class="section-head">
+        <div><h2>规则说明</h2><p>积分只记录首次作答；重做用于巩固，不重复加分</p></div>
+        <button class="btn btn-ghost btn-small" id="resetBtn">清空本地答题记录</button>
+      </div>
+      <div class="notice">
+        答对得分 = 基础分（10 分）+ 难度奖励（难度系数越低奖励越高）+ 连击奖励（每次连击 +2，最高 +10）。
+        选完立即显示答案、知识点标签和解析。每周上传新文档后，首页周次会自动更新；排行榜支持“本周榜”和“累计榜”。
+      </div>
+    </section>
+
+    <!-- 答题 -->
+    <section id="page-quiz" class="hidden">
+      <div class="section-head">
+        <div><h2>闯关进行中</h2><p>认真读题，选完即刻查看解析</p></div>
+        <span class="badge source" id="cloudStatus">云端连接中…</span>
+      </div>
+      <div class="quiz-wrap">
+        <div class="quiz-card" id="quizCard"></div>
+        <aside class="quiz-side" id="quizSide"></aside>
+      </div>
+    </section>
+
+    <!-- 结算 -->
+    <section id="page-result" class="hidden">
+      <div class="result-hero">
+        <h1 id="resultTitle">🎉 闯关成功！</h1>
+        <div class="score" id="resultScore">0</div>
+        <div>本周获得积分</div>
+      </div>
+      <div class="result-grid" id="resultGrid"></div>
+      <div class="notice" style="margin-top:18px" id="resultNote"></div>
+      <div class="quiz-actions" style="justify-content:center;margin-top:20px">
+        <button class="btn btn-ghost" id="resultBack">返回关卡地图</button>
+        <button class="btn btn-ghost" id="resultAgain">再练一次（不计分）</button>
+        <button class="btn btn-dark" id="resultBoard">查看排行榜</button>
+      </div>
+    </section>
+
+    <!-- 排行榜 -->
+    <section id="page-board" class="hidden">
+      <div class="section-head">
+        <div><h2>🏆 排行榜</h2><p id="boardWeekLabel">本周榜单</p></div>
+        <div class="week-tabs">
+          <button class="week-tab active" id="boardWeek">本周榜</button>
+          <button class="week-tab" id="boardTotal">累计榜</button>
+        </div>
+      </div>
+      <div class="board-card">
+        <table>
+          <thead><tr><th>名次</th><th>姓名</th><th>班级</th><th>周次</th><th>积分</th><th>答对</th></tr></thead>
+          <tbody id="boardBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 教师入口 -->
+    <section id="page-teacher" class="hidden">
+      <div class="modal-mask" style="position:static;background:none;padding:0;display:block">
+        <div class="modal wide" style="margin:0 auto">
+          <h3>教师工作台</h3>
+          <p class="desc">上传本周 Word 文档 → 自动提取题目与答案 → 补充知识点解析 → 发布到线上题库。</p>
+          <div id="teacherGate">
+            <div class="field"><label>教师口令</label><input type="password" id="teacherCode" placeholder="请输入教师口令"></div>
+            <div class="error-text" id="teacherGateError"></div>
+            <div class="modal-actions"><button class="btn btn-dark" id="teacherUnlock">进入工作台</button></div>
+          </div>
+          <div id="teacherPanel" class="hidden">
+            <div class="week-tabs" style="margin-bottom:14px">
+              <div class="field" style="flex:1"><label>周次 key（英文数字，如 week02）</label><input id="newWeekKey" value="week02"></div>
+              <div class="field" style="flex:2"><label>周次标题</label><input id="newWeekTitle" value="第 02 周周测"></div>
+            </div>
+            <div class="field"><label>选择本周 Word 文档（.docx）</label><input type="file" id="docxInput" accept=".docx"></div>
+            <div class="notice" id="parsedCount">等待上传文档…</div>
+            <div class="preview-list" id="previewList" style="margin-top:12px"></div>
+            <div class="error-text" id="teacherError"></div>
+            <div class="modal-actions">
+              <button class="btn btn-ghost" id="teacherClose">关闭</button>
+              <button class="btn btn-dark" id="publishWeek">发布到云端</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">生物闯关 · 每周更新 · 数据保存在云端，题目解析仅供本班学习使用</footer>
+  <div class="toast" id="toast"></div>
+
+  <!-- 昵称弹窗 -->
+  <div class="modal-mask hidden" id="profileModal">
+    <div class="modal">
+      <h3>开始闯关前</h3>
+      <p class="desc">填写姓名和班级，成绩会进入排行榜。仅用于本班学习排名。</p>
+      <form id="profileForm">
+        <div class="field"><label>姓名 / 昵称</label><input id="profileName" maxlength="20" placeholder="例如：李明"></div>
+        <div class="field"><label>班级</label><input id="profileClass" maxlength="30" placeholder="例如：高三(2)班"></div>
+        <div class="error-text" id="profileError"></div>
+        <span id="profileCallback" class="hidden"></span>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="profileClose">取消</button>
+          <button type="submit" class="btn btn-dark">保存并开始</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 教师弹窗（复用页面内工作台） -->
+  <div class="modal-mask hidden" id="teacherModal">
+    <div class="modal wide">
+      <h3>教师工作台</h3>
+      <p class="desc">请从顶部“教师入口”进入，或点击下方按钮打开已解锁的工作台。</p>
+      <div class="modal-actions"><button class="btn btn-ghost" id="teacherModalClose">关闭</button></div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

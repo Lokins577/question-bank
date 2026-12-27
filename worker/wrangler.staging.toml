@@ -1,0 +1,22 @@
+name = "btze-staging-api"
+main = "src/native.mjs"
+compatibility_date = "2026-07-01"
+workers_dev = false
+preview_urls = false
+
+[vars]
+ALLOWED_ORIGINS = "https://student.hmclhelp.cn,https://teacher.hmclhelp.cn,https://bank.hmclhelp.cn"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "btze-staging-db"
+database_id = "4ee419b3-f961-4446-93bf-8d7ab47f003f"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "btze-staging-images"
+
+[[routes]]
+pattern = "api.hmclhelp.cn"
+custom_domain = true

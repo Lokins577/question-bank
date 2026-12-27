@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>生物闯关 · 教师站</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="config.js"></script>
+  <script defer src="core.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body data-site="teacher">
+  <a class="skip" href="#content">跳转到正文</a>
+  <header class="topbar"><div class="brand"><span class="brand-mark">B</span><div>生物闯关<small>TEACHER / 教师站</small></div></div><div class="identity" id="identity">未登录</div><button id="logout" hidden>退出登录</button></header>
+  <div class="layout"><aside class="sidebar"><div class="site-note">让数据帮助教学<br><strong>看见每一点进步。</strong></div><nav id="navigation" aria-label="教师导航" hidden><button data-route="stats">01　学情分析</button><button data-route="students">02　学生管理</button><button data-route="attempts">03　练习记录</button><button data-route="cloze">04　教材填空学情</button><button data-route="account">05　个人设置</button></nav><p class="sidebar-foot">仅 teacher / admin<br>首期可查看本部署全部班级</p></aside><main><div id="status" class="status" role="status" aria-live="polite"></div><div id="content"></div><footer>教师站 / 班级筛选不等同于任教班级级权限</footer></main></div>
+</body>
+</html>

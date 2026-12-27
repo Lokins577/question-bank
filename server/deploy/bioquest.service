@@ -1,0 +1,24 @@
+[Unit]
+Description=BioQuest VPS content & scoring service
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/bioquest
+EnvironmentFile=/etc/bioquest/bioquest.env
+ExecStart=/usr/bin/bash /opt/bioquest/server/deploy/run.sh
+StateDirectory=bioquest
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/bioquest
+
+[Install]
+WantedBy=multi-user.target
